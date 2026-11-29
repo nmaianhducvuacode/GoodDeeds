@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>GoodDeeds — Kết nối hoạt động tình nguyện</title>
   <meta name="description" content="Nền tảng tập hợp các hoạt động thiện nguyện tại trường, giúp học sinh sinh viên dễ dàng tìm kiếm, đăng ký tham gia và theo dõi giờ tình nguyện." />
+  <meta name="gooddeeds-api-base" content="" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -75,13 +76,8 @@
               </button>
             </div>
             <div class="hero-trust">
-              <div class="avatar-stack" aria-hidden="true">
-                <span style="background:#10B981">AN</span>
-                <span style="background:#F59E0B">MH</span>
-                <span style="background:#3B82F6">TL</span>
-                <span style="background:#EC4899">KP</span>
-              </div>
-              <p id="home-trust-text">Hàng trăm giờ tình nguyện đã được ghi nhận trong học kỳ này.</p>
+              <div class="avatar-stack hidden" id="hero-avatar-stack" aria-hidden="true"></div>
+              <p id="home-trust-text">Đang tải dữ liệu từ hệ thống...</p>
             </div>
           </div>
 
@@ -92,7 +88,7 @@
                   <span class="eyebrow">Tác động cộng đồng</span>
                   <h3>Dấu ấn GoodDeeds</h3>
                 </div>
-                <span class="badge badge-green">Trực tuyến</span>
+                <span class="badge badge-gray" id="hero-connection-badge">Đang tải...</span>
               </div>
               <div class="hero-stats-grid" id="hero-stats-grid">
                 <!-- Rendered by JS -->
@@ -335,8 +331,8 @@
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               <span>Xuất CSV</span>
             </button>
-            <button class="btn btn-ghost btn-sm" id="btn-reset-demo" title="Khôi phục dữ liệu mẫu ban đầu">
-              <span>Khôi phục dữ liệu mẫu</span>
+            <button class="btn btn-ghost btn-sm" id="btn-refresh-data" title="Tải lại dữ liệu từ API">
+              <span>Làm mới dữ liệu</span>
             </button>
           </div>
         </div>
@@ -567,11 +563,11 @@
           </div>
           <div class="form-group">
             <label for="act-start-time">Giờ bắt đầu <span class="req">*</span></label>
-            <input type="time" id="act-start-time" class="form-input" value="07:30" required />
+            <input type="time" id="act-start-time" class="form-input" required />
           </div>
           <div class="form-group">
             <label for="act-end-time">Giờ kết thúc <span class="req">*</span></label>
-            <input type="time" id="act-end-time" class="form-input" value="11:30" required />
+            <input type="time" id="act-end-time" class="form-input" required />
           </div>
         </div>
 
@@ -582,11 +578,11 @@
           </div>
           <div class="form-group">
             <label for="act-capacity">Số lượng cần <span class="req">*</span></label>
-            <input type="number" id="act-capacity" class="form-input" min="1" max="500" value="25" required />
+            <input type="number" id="act-capacity" class="form-input" min="1" max="500" placeholder="VD: 25" required />
           </div>
           <div class="form-group">
             <label for="act-hours">Giờ tình nguyện <span class="req">*</span></label>
-            <input type="number" id="act-hours" class="form-input" min="0.5" max="48" step="0.5" value="4" required />
+            <input type="number" id="act-hours" class="form-input" min="0.5" max="48" step="0.5" placeholder="VD: 4" required />
           </div>
         </div>
 

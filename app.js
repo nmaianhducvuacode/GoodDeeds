@@ -1,11 +1,19 @@
 /**
- * GoodDeeds — Logic ứng dụng kết nối hoạt động tình nguyện
+ * GoodDeeds — Logic ứng dụng kết nối hoạt động tình nguyện (Dữ liệu thật từ API/Database)
  */
 (function () {
-  let state = GoodDeedsStore.load();
+  let state = {
+    activities: [],
+    registrations: [],
+    loading: true,
+    error: null
+  };
+
   let currentPage = 'home';
   let currentManageTab = 'participants';
   let selectedActivityCategory = 'Tất cả';
+
+  const AVATAR_COLORS = ['#10B981', '#0EA5E9', '#F59E0B', '#8B5CF6'];
 
   // ==================== Helpers ====================
   function escapeHtml(value) {
@@ -19,7 +27,7 @@
 
   function formatDateVN(isoDate) {
     if (!isoDate) return '';
-    const parts = isoDate.split('-');
+    const parts = String(isoDate).slice(0, 10).split('-');
     if (parts.length !== 3) return isoDate;
     return `${parts[2]}/${parts[1]}/${parts[0]}`;
   }
@@ -68,6 +76,24 @@
     return { label: 'Tân binh', badgeClass: 'badge-gray' };
   }
 
+  function renderLoadingHtml(message = 'Đang tải dữ liệu...') {
+    return `
+      <div class="loading-state" role="status" aria-live="polite">
+        <div class="spinner" aria-hidden="true"></div>
+        <span>${escapeHtml(message)}</span>
+      </div>
+    `;
+  }
+
+  function renderErrorHtml(errorMessage) {
+    return `
+      <div class="error-state" role="alert">
+        <p><strong>Lỗi tải dữ liệu:</strong> ${escapeHtml(errorMessage || 'Không thể kết nối tới máy chủ API.')}</p>
+        <button type="button" class="btn btn-outline btn-sm" data-retry-load>Thử tải lại</button>
+      </div>
+    `;
+  }
+
   function computeSummaryStats() {
     const totalActivities = state.activities.length;
     const openActivities = state.activities.filter((a) => getActivityStatus(a).key === 'open').length;
@@ -76,7 +102,9 @@
     const activityMap = new Map(state.activities.map((a) => [a.id, a]));
     const activeRegs = state.registrations.filter((r) => r.status !== 'absent');
     const uniqueIds = new Set(
-      activeRegs.map((r) => (r.studentId || r.email || r.fullName).trim().toUpperCase())
+      activeRegs
+        .map((r) => (r.studentId || r.email || r.fullName || '').trim().toUpperCase())
+        .filter(Boolean)
     );
 
     let completedHours = 0;
@@ -94,7 +122,8 @@
     }
 
     const totalCapacity = state.activities.reduce((sum, a) => sum + (Number(a.capacity) || 0), 0);
-    const fillRate = totalCapacity > 0 ? Math.min(100, Math.round((activeRegs.length / totalCapacity) * 100)) : 0;
+    const fillRate =
+      totalCapacity > 0 ? Math.min(100, Math.round((activeRegs.length / totalCapacity) * 100)) : 0;
 
     return {
       totalActivities,
@@ -115,7 +144,7 @@
     const people = new Map();
 
     for (const reg of state.registrations) {
-      const key = (reg.studentId || reg.email || reg.fullName).trim().toUpperCase();
+      const key = (reg.studentId || reg.email || reg.fullName || reg.id).trim().toUpperCase();
       if (!people.has(key)) {
         people.set(key, {
           key,
@@ -132,7 +161,6 @@
         });
       }
       const p = people.get(key);
-      // Keep latest contact info
       p.fullName = reg.fullName || p.fullName;
       p.className = reg.className || p.className;
 
@@ -170,8 +198,26 @@
     }, 3400);
   }
 
-  function persistAndRefresh() {
-    GoodDeedsStore.save(state);
+  async function loadData({ silent = false } = {}) {
+    if (!silent) {
+      state.loading = true;
+      state.error = null;
+      renderAll();
+    }
+
+    try {
+      const data = await GoodDeedsApi.fetchAll();
+      state.activities = data.activities;
+      state.registrations = data.registrations;
+      state.loading = false;
+      state.error = null;
+    } catch (err) {
+      state.activities = [];
+      state.registrations = [];
+      state.loading = false;
+      state.error = err && err.message ? err.message : 'Không thể tải dữ liệu từ API.';
+    }
+
     renderAll();
   }
 
@@ -225,8 +271,52 @@
 
   // ==================== Render: Home ====================
   function renderHome() {
-    const stats = computeSummaryStats();
+    const badgeEl = document.getElementById('hero-connection-badge');
     const heroStatsGrid = document.getElementById('hero-stats-grid');
+    const avatarStack = document.getElementById('hero-avatar-stack');
+    const trustText = document.getElementById('home-trust-text');
+    const nextWrap = document.getElementById('hero-next-activity');
+    const featuredEl = document.getElementById('home-featured-activities');
+    const topEl = document.getElementById('home-top-volunteers');
+
+    if (state.loading) {
+      badgeEl.className = 'badge badge-gray';
+      badgeEl.textContent = 'Đang tải...';
+      heroStatsGrid.innerHTML = `
+        <div class="hero-stat-box"><strong>--</strong><span>Hoạt động</span></div>
+        <div class="hero-stat-box"><strong>--</strong><span>Tình nguyện viên</span></div>
+        <div class="hero-stat-box"><strong>--</strong><span>Giờ đã đóng góp</span></div>
+      `;
+      avatarStack.classList.add('hidden');
+      avatarStack.innerHTML = '';
+      trustText.textContent = 'Đang tải dữ liệu từ hệ thống...';
+      nextWrap.innerHTML = renderLoadingHtml('Đang tải hoạt động sắp tới...');
+      featuredEl.innerHTML = renderLoadingHtml('Đang tải danh sách hoạt động...');
+      topEl.innerHTML = renderLoadingHtml('Đang tải danh sách tình nguyện viên...');
+      return;
+    }
+
+    if (state.error) {
+      badgeEl.className = 'badge badge-rose';
+      badgeEl.textContent = 'Lỗi kết nối';
+      heroStatsGrid.innerHTML = `
+        <div class="hero-stat-box"><strong>--</strong><span>Hoạt động</span></div>
+        <div class="hero-stat-box"><strong>--</strong><span>Tình nguyện viên</span></div>
+        <div class="hero-stat-box"><strong>--</strong><span>Giờ đã đóng góp</span></div>
+      `;
+      avatarStack.classList.add('hidden');
+      avatarStack.innerHTML = '';
+      trustText.textContent = 'Không thể tải dữ liệu thống kê do lỗi kết nối API.';
+      nextWrap.innerHTML = renderErrorHtml(state.error);
+      featuredEl.innerHTML = renderErrorHtml(state.error);
+      topEl.innerHTML = renderErrorHtml(state.error);
+      return;
+    }
+
+    badgeEl.className = 'badge badge-green';
+    badgeEl.textContent = 'Đã kết nối';
+
+    const stats = computeSummaryStats();
     heroStatsGrid.innerHTML = `
       <div class="hero-stat-box">
         <strong>${stats.totalActivities}</strong>
@@ -242,14 +332,30 @@
       </div>
     `;
 
-    document.getElementById('home-trust-text').textContent =
-      `${formatHours(stats.completedHours)} giờ tình nguyện đã được xác nhận và ${formatHours(stats.projectedHours)} giờ đang chờ thực hiện.`;
+    const volunteers = computeVolunteerHoursList().slice(0, 4);
+    if (volunteers.length > 0) {
+      avatarStack.classList.remove('hidden');
+      avatarStack.innerHTML = volunteers
+        .map(
+          (v, idx) =>
+            `<span style="background:${AVATAR_COLORS[idx % AVATAR_COLORS.length]}">${escapeHtml(getInitials(v.fullName))}</span>`
+        )
+        .join('');
+    } else {
+      avatarStack.classList.add('hidden');
+      avatarStack.innerHTML = '';
+    }
+
+    if (stats.completedHours > 0 || stats.projectedHours > 0) {
+      trustText.textContent = `${formatHours(stats.completedHours)} giờ tình nguyện đã được xác nhận và ${formatHours(stats.projectedHours)} giờ đang chờ thực hiện.`;
+    } else {
+      trustText.textContent = 'Chưa có giờ tình nguyện nào được ghi nhận.';
+    }
 
     const nextOpen = state.activities
       .filter((a) => getActivityStatus(a).key === 'open')
       .sort((a, b) => a.date.localeCompare(b.date))[0];
 
-    const nextWrap = document.getElementById('hero-next-activity');
     if (nextOpen) {
       const count = getActiveRegistrationsCount(nextOpen.id);
       const remain = Math.max(0, nextOpen.capacity - count);
@@ -257,7 +363,7 @@
         <div class="next-label">Sắp diễn ra • Còn ${remain} chỗ</div>
         <h4>${escapeHtml(nextOpen.title)}</h4>
         <div class="hero-next-meta">
-          <span>📅 ${formatDateVN(nextOpen.date)} (${nextOpen.startTime}–${nextOpen.endTime})</span>
+          <span>📅 ${formatDateVN(nextOpen.date)} (${escapeHtml(nextOpen.startTime)}–${escapeHtml(nextOpen.endTime)})</span>
           <span>📍 ${escapeHtml(nextOpen.location)}</span>
           <span>⏱ +${formatHours(nextOpen.volunteerHours)} giờ</span>
         </div>
@@ -266,17 +372,20 @@
         </button>
       `;
     } else {
+      const emptyMsg =
+        state.activities.length === 0
+          ? 'Hiện chưa có hoạt động tình nguyện nào.'
+          : 'Hiện chưa có hoạt động mới đang mở đăng ký.';
       nextWrap.innerHTML = `
         <div class="next-label">Thông báo</div>
-        <h4>Hiện chưa có hoạt động mới đang mở</h4>
-        <p class="muted-text" style="margin-bottom:10px;">Hãy tự tạo hoạt động thiện nguyện đầu tiên cho CLB hoặc lớp của bạn.</p>
+        <h4>${emptyMsg}</h4>
+        <p class="muted-text" style="margin-bottom:10px;">Hãy đăng hoạt động mới để bắt đầu kết nối tình nguyện viên.</p>
         <button class="btn btn-primary btn-sm" id="hero-empty-create">Đăng hoạt động mới</button>
       `;
       const btn = document.getElementById('hero-empty-create');
       if (btn) btn.addEventListener('click', () => openActivityFormModal());
     }
 
-    // Featured activities (prioritize open activities, max 3)
     const featured = [...state.activities]
       .sort((a, b) => {
         const sa = getActivityStatus(a).key === 'open' ? 0 : 1;
@@ -286,14 +395,10 @@
       })
       .slice(0, 3);
 
-    const featuredEl = document.getElementById('home-featured-activities');
     featuredEl.innerHTML = featured.length
       ? featured.map(renderActivityCardHtml).join('')
-      : `<div class="empty-state">Chưa có hoạt động nào. Nhấn "Đăng hoạt động" để bắt đầu!</div>`;
+      : `<div class="empty-state">Hiện chưa có hoạt động tình nguyện nào.</div>`;
 
-    // Top volunteers (max 4)
-    const volunteers = computeVolunteerHoursList().slice(0, 4);
-    const topEl = document.getElementById('home-top-volunteers');
     topEl.innerHTML = volunteers.length
       ? volunteers
           .map((v) => {
@@ -318,7 +423,8 @@
     const catMeta = getCategoryMeta(activity.category);
     const status = getActivityStatus(activity);
     const count = getActiveRegistrationsCount(activity.id);
-    const pct = Math.min(100, Math.round((count / Math.max(1, activity.capacity)) * 100));
+    const capacity = Math.max(0, Number(activity.capacity) || 0);
+    const pct = capacity > 0 ? Math.min(100, Math.round((count / capacity) * 100)) : 0;
     const canRegister = status.key === 'open';
 
     return `
@@ -347,7 +453,7 @@
 
         <div class="progress-wrap">
           <div class="progress-label">
-            <span>Đã đăng ký: <strong>${count}/${activity.capacity}</strong> người</span>
+            <span>Đã đăng ký: <strong>${count}/${capacity}</strong> người</span>
             <span>${pct}%</span>
           </div>
           <div class="progress-track">
@@ -377,6 +483,21 @@
       )
       .join('');
 
+    const countLabel = document.getElementById('activities-count-label');
+    const listEl = document.getElementById('activities-list');
+
+    if (state.loading) {
+      countLabel.textContent = 'Đang tải danh sách hoạt động...';
+      listEl.innerHTML = renderLoadingHtml('Đang tải danh sách hoạt động tình nguyện...');
+      return;
+    }
+
+    if (state.error) {
+      countLabel.textContent = 'Không thể tải dữ liệu hoạt động';
+      listEl.innerHTML = renderErrorHtml(state.error);
+      return;
+    }
+
     const search = (document.getElementById('activity-search').value || '').trim().toLowerCase();
     const statusFilter = document.getElementById('activity-status-filter').value;
 
@@ -395,10 +516,13 @@
       return true;
     });
 
-    document.getElementById('activities-count-label').textContent =
-      `Hiển thị ${filtered.length} / ${state.activities.length} hoạt động`;
+    countLabel.textContent = `Hiển thị ${filtered.length} / ${state.activities.length} hoạt động`;
 
-    const listEl = document.getElementById('activities-list');
+    if (state.activities.length === 0) {
+      listEl.innerHTML = `<div class="empty-state">Hiện chưa có hoạt động tình nguyện nào.</div>`;
+      return;
+    }
+
     listEl.innerHTML = filtered.length
       ? filtered.map(renderActivityCardHtml).join('')
       : `<div class="empty-state">Không tìm thấy hoạt động phù hợp với bộ lọc hiện tại.</div>`;
@@ -408,6 +532,21 @@
   function renderRegisterOptions(preferredId = null) {
     const select = document.getElementById('reg-activity');
     const prevValue = preferredId !== null ? preferredId : select.value;
+
+    if (state.loading) {
+      select.innerHTML = '<option value="">-- Đang tải hoạt động... --</option>';
+      return;
+    }
+
+    if (state.error) {
+      select.innerHTML = '<option value="">-- Không thể tải hoạt động do lỗi API --</option>';
+      return;
+    }
+
+    if (state.activities.length === 0) {
+      select.innerHTML = '<option value="">-- Hiện chưa có hoạt động tình nguyện nào --</option>';
+      return;
+    }
 
     const sorted = [...state.activities].sort((a, b) => a.date.localeCompare(b.date));
     const optionsHtml = ['<option value="">-- Chọn hoạt động tình nguyện --</option>'];
@@ -436,8 +575,26 @@
   function renderRegisterPreview() {
     const select = document.getElementById('reg-activity');
     const preview = document.getElementById('reg-activity-preview');
-    const act = state.activities.find((a) => a.id === select.value);
 
+    if (state.loading) {
+      preview.innerHTML = renderLoadingHtml('Đang tải thông tin hoạt động...');
+      return;
+    }
+
+    if (state.error) {
+      preview.innerHTML = renderErrorHtml(state.error);
+      return;
+    }
+
+    if (state.activities.length === 0) {
+      preview.innerHTML = `
+        <h3>Thông tin hoạt động đã chọn</h3>
+        <p class="muted-text">Hiện chưa có hoạt động tình nguyện nào.</p>
+      `;
+      return;
+    }
+
+    const act = state.activities.find((a) => a.id === select.value);
     if (!act) {
       preview.innerHTML = `
         <h3>Thông tin hoạt động đã chọn</h3>
@@ -457,7 +614,7 @@
       <h3>${escapeHtml(act.title)}</h3>
       <p class="muted-text" style="margin-bottom:12px;">${escapeHtml(act.description)}</p>
       <div class="activity-meta">
-        <div class="meta-item">📅 <span>${formatDateVN(act.date)} (${act.startTime}–${act.endTime})</span></div>
+        <div class="meta-item">📅 <span>${formatDateVN(act.date)} (${escapeHtml(act.startTime)}–${escapeHtml(act.endTime)})</span></div>
         <div class="meta-item">📍 <span>${escapeHtml(act.location)}</span></div>
         <div class="meta-item">🏫 <span>${escapeHtml(act.organizer)}</span></div>
         <div class="meta-item">👥 <span>Đã có <strong>${count}/${act.capacity}</strong> tình nguyện viên</span></div>
@@ -467,54 +624,76 @@
 
   // ==================== Render: Management & Analytics ====================
   function renderManagePage() {
-    const stats = computeSummaryStats();
+    const kpiGrid = document.getElementById('manage-kpi-grid');
 
-    // KPI Grid
-    document.getElementById('manage-kpi-grid').innerHTML = `
-      <div class="kpi-card">
-        <div class="kpi-icon bg-mint">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+    if (state.loading || state.error) {
+      const subText = state.loading ? 'Đang tải...' : 'Lỗi kết nối API';
+      kpiGrid.innerHTML = `
+        <div class="kpi-card">
+          <div class="kpi-icon bg-mint"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></div>
+          <div><div class="kpi-value">--</div><div class="kpi-label">Tổng số hoạt động</div><div class="kpi-sub">${subText}</div></div>
         </div>
-        <div>
-          <div class="kpi-value">${stats.totalActivities}</div>
-          <div class="kpi-label">Tổng số hoạt động</div>
-          <div class="kpi-sub">${stats.openActivities} đang mở • ${stats.closedActivities} đã kết thúc</div>
+        <div class="kpi-card">
+          <div class="kpi-icon bg-sky"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></div>
+          <div><div class="kpi-value">--</div><div class="kpi-label">Tình nguyện viên</div><div class="kpi-sub">${subText}</div></div>
         </div>
-      </div>
+        <div class="kpi-card">
+          <div class="kpi-icon bg-amber"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></div>
+          <div><div class="kpi-value">--</div><div class="kpi-label">Tổng giờ đóng góp</div><div class="kpi-sub">${subText}</div></div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-icon bg-rose"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg></div>
+          <div><div class="kpi-value">--</div><div class="kpi-label">Tỷ lệ lấp đầy chỉ tiêu</div><div class="kpi-sub">${subText}</div></div>
+        </div>
+      `;
+    } else {
+      const stats = computeSummaryStats();
+      kpiGrid.innerHTML = `
+        <div class="kpi-card">
+          <div class="kpi-icon bg-mint">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+          </div>
+          <div>
+            <div class="kpi-value">${stats.totalActivities}</div>
+            <div class="kpi-label">Tổng số hoạt động</div>
+            <div class="kpi-sub">${stats.openActivities} đang mở • ${stats.closedActivities} đã kết thúc</div>
+          </div>
+        </div>
 
-      <div class="kpi-card">
-        <div class="kpi-icon bg-sky">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <div class="kpi-card">
+          <div class="kpi-icon bg-sky">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          </div>
+          <div>
+            <div class="kpi-value">${stats.uniqueVolunteers}</div>
+            <div class="kpi-label">Tình nguyện viên</div>
+            <div class="kpi-sub">${stats.totalRegistrations} lượt tham gia</div>
+          </div>
         </div>
-        <div>
-          <div class="kpi-value">${stats.uniqueVolunteers}</div>
-          <div class="kpi-label">Tình nguyện viên</div>
-          <div class="kpi-sub">${stats.totalRegistrations} lượt tham gia</div>
-        </div>
-      </div>
 
-      <div class="kpi-card">
-        <div class="kpi-icon bg-amber">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        <div class="kpi-card">
+          <div class="kpi-icon bg-amber">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          </div>
+          <div>
+            <div class="kpi-value">${formatHours(stats.completedHours)}h</div>
+            <div class="kpi-label">Tổng giờ đóng góp</div>
+            <div class="kpi-sub">+${formatHours(stats.projectedHours)}h dự kiến sắp tới</div>
+          </div>
         </div>
-        <div>
-          <div class="kpi-value">${formatHours(stats.completedHours)}h</div>
-          <div class="kpi-label">Tổng giờ đóng góp</div>
-          <div class="kpi-sub">+${formatHours(stats.projectedHours)}h dự kiến sắp tới</div>
-        </div>
-      </div>
 
-      <div class="kpi-card">
-        <div class="kpi-icon bg-rose">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+        <div class="kpi-card">
+          <div class="kpi-icon bg-rose">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+          </div>
+          <div>
+            <div class="kpi-value">${stats.fillRate}%</div>
+            <div class="kpi-label">Tỷ lệ lấp đầy chỉ tiêu</div>
+            <div class="kpi-sub">${stats.completedCount} lượt đã hoàn thành</div>
+          </div>
         </div>
-        <div>
-          <div class="kpi-value">${stats.fillRate}%</div>
-          <div class="kpi-label">Tỷ lệ lấp đầy chỉ tiêu</div>
-          <div class="kpi-sub">${stats.completedCount} lượt đã hoàn thành</div>
-        </div>
-      </div>
-    `;
+      `;
+    }
 
     renderManageCharts();
     renderParticipantActivityFilter();
@@ -525,6 +704,20 @@
 
   function renderManageCharts() {
     const hoursContainer = document.getElementById('chart-hours-by-activity');
+    const catContainer = document.getElementById('chart-by-category');
+
+    if (state.loading) {
+      hoursContainer.innerHTML = renderLoadingHtml('Đang tải biểu đồ...');
+      catContainer.innerHTML = renderLoadingHtml('Đang tải biểu đồ...');
+      return;
+    }
+
+    if (state.error) {
+      hoursContainer.innerHTML = renderErrorHtml(state.error);
+      catContainer.innerHTML = renderErrorHtml(state.error);
+      return;
+    }
+
     const actRows = state.activities.map((act) => {
       const regs = getActivityRegistrations(act.id);
       const completed = regs
@@ -567,10 +760,8 @@
           <span><i class="legend-dot" style="background:#fbbf24"></i>Giờ đang đăng ký (dự kiến)</span>
         </div>
       `
-      : '<p class="muted-text">Chưa có dữ liệu hoạt động.</p>';
+      : '<p class="muted-text">Hiện chưa có hoạt động tình nguyện nào.</p>';
 
-    // Category distribution
-    const catContainer = document.getElementById('chart-by-category');
     const catCounts = {};
     for (const cat of Object.keys(GoodDeedsStore.CATEGORY_META)) {
       catCounts[cat] = 0;
@@ -619,6 +810,23 @@
   }
 
   function renderParticipantsTable() {
+    const tbody = document.getElementById('participants-table-body');
+
+    if (state.loading) {
+      tbody.innerHTML = `<tr><td colspan="6">${renderLoadingHtml('Đang tải danh sách người tham gia...')}</td></tr>`;
+      return;
+    }
+
+    if (state.error) {
+      tbody.innerHTML = `<tr><td colspan="6">${renderErrorHtml(state.error)}</td></tr>`;
+      return;
+    }
+
+    if (state.registrations.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:24px;" class="muted-text">Chưa có tình nguyện viên nào đăng ký tham gia.</td></tr>`;
+      return;
+    }
+
     const search = (document.getElementById('participant-search').value || '').trim().toLowerCase();
     const actFilter = document.getElementById('participant-activity-filter').value;
     const statusFilter = document.getElementById('participant-status-filter').value;
@@ -634,7 +842,6 @@
       return true;
     });
 
-    const tbody = document.getElementById('participants-table-body');
     if (!rows.length) {
       tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:24px;" class="muted-text">Không có người tham gia nào khớp bộ lọc.</td></tr>`;
       return;
@@ -643,7 +850,7 @@
     tbody.innerHTML = rows
       .map((reg) => {
         const act = actMap.get(reg.activityId);
-        const actTitle = act ? act.title : 'Hoạt động đã xóa';
+        const actTitle = act ? act.title : 'Hoạt động không tồn tại';
         const statusBadge =
           reg.status === 'completed'
             ? '<span class="badge badge-green">Đã hoàn thành</span>'
@@ -700,13 +907,24 @@
   }
 
   function renderHoursTable() {
+    const tbody = document.getElementById('hours-table-body');
+
+    if (state.loading) {
+      tbody.innerHTML = `<tr><td colspan="7">${renderLoadingHtml('Đang tải thống kê giờ tình nguyện...')}</td></tr>`;
+      return;
+    }
+
+    if (state.error) {
+      tbody.innerHTML = `<tr><td colspan="7">${renderErrorHtml(state.error)}</td></tr>`;
+      return;
+    }
+
     const search = (document.getElementById('hours-search').value || '').trim().toLowerCase();
     const list = computeVolunteerHoursList().filter((p) => {
       if (!search) return true;
       return `${p.fullName} ${p.studentId} ${p.className}`.toLowerCase().includes(search);
     });
 
-    const tbody = document.getElementById('hours-table-body');
     if (!list.length) {
       tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:24px;" class="muted-text">Chưa có dữ liệu giờ tình nguyện.</td></tr>`;
       return;
@@ -735,8 +953,19 @@
 
   function renderManageActivitiesTable() {
     const tbody = document.getElementById('manage-activities-table-body');
+
+    if (state.loading) {
+      tbody.innerHTML = `<tr><td colspan="6">${renderLoadingHtml('Đang tải danh sách hoạt động...')}</td></tr>`;
+      return;
+    }
+
+    if (state.error) {
+      tbody.innerHTML = `<tr><td colspan="6">${renderErrorHtml(state.error)}</td></tr>`;
+      return;
+    }
+
     if (!state.activities.length) {
-      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:24px;" class="muted-text">Chưa có hoạt động nào.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:24px;" class="muted-text">Hiện chưa có hoạt động tình nguyện nào.</td></tr>`;
       return;
     }
 
@@ -803,12 +1032,6 @@
       document.getElementById('act-description').value = act.description;
     } else {
       document.getElementById('modal-activity-title').textContent = 'Đăng hoạt động tình nguyện mới';
-      const nextWeek = new Date();
-      nextWeek.setDate(nextWeek.getDate() + 7);
-      document.getElementById('act-date').value = nextWeek.toISOString().slice(0, 10);
-      document.getElementById('act-start-time').value = '07:30';
-      document.getElementById('act-end-time').value = '11:30';
-      document.getElementById('act-hours').value = '4';
     }
 
     openModal('modal-activity-form');
@@ -903,7 +1126,7 @@
       <div class="detail-participants-list">
         ${person.entries
           .map(({ registration, activity }) => {
-            const title = activity ? activity.title : 'Hoạt động đã xóa';
+            const title = activity ? activity.title : 'Hoạt động không tồn tại';
             const dateStr = activity ? formatDateVN(activity.date) : '';
             const statusHtml =
               registration.status === 'completed'
@@ -941,7 +1164,7 @@
     }
   }
 
-  function handleActivitySubmit(e) {
+  async function handleActivitySubmit(e) {
     e.preventDefault();
     const id = document.getElementById('act-id').value.trim();
     const title = document.getElementById('act-title').value.trim();
@@ -968,50 +1191,49 @@
       return;
     }
 
-    if (id) {
-      const idx = state.activities.findIndex((a) => a.id === id);
-      if (idx !== -1) {
-        state.activities[idx] = {
-          ...state.activities[idx],
-          title,
-          category,
-          organizer,
-          date,
-          startTime,
-          endTime,
-          location,
-          capacity,
-          volunteerHours,
-          description
-        };
-        showToast('Đã cập nhật thông tin hoạt động.');
-      }
-    } else {
-      const newAct = {
-        id: 'act-' + Date.now(),
-        title,
-        category,
-        organizer,
-        date,
-        startTime,
-        endTime,
-        location,
-        capacity,
-        volunteerHours,
-        description,
-        isClosed: false,
-        createdAt: new Date().toISOString()
-      };
-      state.activities.unshift(newAct);
-      showToast('Đã đăng hoạt động mới thành công!');
-    }
+    const submitBtn = document.getElementById('btn-save-activity');
+    const prevText = submitBtn.textContent;
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Đang lưu...';
 
-    closeModal('modal-activity-form');
-    persistAndRefresh();
+    const payload = {
+      title,
+      category,
+      organizer,
+      date,
+      startTime,
+      endTime,
+      location,
+      capacity,
+      volunteerHours,
+      description
+    };
+
+    try {
+      if (id) {
+        await GoodDeedsApi.updateActivity(id, payload);
+        showToast('Đã cập nhật thông tin hoạt động.');
+      } else {
+        await GoodDeedsApi.createActivity({ ...payload, isClosed: false });
+        showToast('Đã đăng hoạt động mới thành công!');
+      }
+      closeModal('modal-activity-form');
+      await loadData({ silent: true });
+    } catch (err) {
+      showToast(err.message || 'Không thể lưu hoạt động.', 'error');
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = prevText;
+    }
   }
 
-  function handleRegistrationSubmit(e) {
+  async function handleRegistrationSubmit(e) {
     e.preventDefault();
+    if (state.loading || state.error) {
+      showToast('Chưa có dữ liệu hoạt động từ API để đăng ký.', 'error');
+      return;
+    }
+
     const activityId = document.getElementById('reg-activity').value;
     const fullName = document.getElementById('reg-name').value.trim();
     const studentId = document.getElementById('reg-student-id').value.trim().toUpperCase();
@@ -1052,45 +1274,59 @@
       return;
     }
 
-    const newReg = {
-      id: 'reg-' + Date.now(),
-      activityId,
-      fullName,
-      studentId,
-      className,
-      phone,
-      email,
-      role,
-      note,
-      status: 'registered',
-      hoursRecorded: 0,
-      createdAt: new Date().toISOString()
-    };
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
 
-    state.registrations.unshift(newReg);
-    persistAndRefresh();
+    try {
+      await GoodDeedsApi.createRegistration({
+        activityId,
+        fullName,
+        studentId,
+        className,
+        phone,
+        email,
+        role,
+        note
+      });
 
-    const successCard = document.getElementById('reg-success-card');
-    successCard.classList.remove('hidden');
-    successCard.innerHTML = `
-      <span class="badge badge-green" style="margin-bottom:8px;">Đăng ký thành công</span>
-      <h3 style="margin-bottom:6px;">Cảm ơn ${escapeHtml(fullName)}!</h3>
-      <p style="font-size:0.9rem; margin-bottom:12px;">
-        Bạn đã đăng ký tham gia <strong>${escapeHtml(act.title)}</strong> (${formatDateVN(act.date)}). Dự kiến tích lũy <strong>+${formatHours(act.volunteerHours)} giờ</strong> khi hoàn thành.
-      </p>
-      <button type="button" class="btn btn-outline btn-sm" id="btn-goto-manage-after-reg">Xem trong Quản lý &amp; Thống kê</button>
-    `;
-    document.getElementById('btn-goto-manage-after-reg').addEventListener('click', () => {
-      navigateTo('manage', { manageTab: 'participants' });
-    });
+      await loadData({ silent: true });
 
-    e.target.reset();
-    renderRegisterOptions(activityId);
-    renderRegisterPreview();
-    showToast('Đăng ký tham gia hoạt động thành công!');
+      const updatedAct = state.activities.find((a) => a.id === activityId) || act;
+      const successCard = document.getElementById('reg-success-card');
+      successCard.classList.remove('hidden');
+      successCard.innerHTML = `
+        <span class="badge badge-green" style="margin-bottom:8px;">Đăng ký thành công</span>
+        <h3 style="margin-bottom:6px;">Cảm ơn ${escapeHtml(fullName)}!</h3>
+        <p style="font-size:0.9rem; margin-bottom:12px;">
+          Bạn đã đăng ký tham gia <strong>${escapeHtml(updatedAct.title)}</strong> (${formatDateVN(updatedAct.date)}). Dự kiến tích lũy <strong>+${formatHours(updatedAct.volunteerHours)} giờ</strong> khi hoàn thành.
+        </p>
+        <button type="button" class="btn btn-outline btn-sm" id="btn-goto-manage-after-reg">Xem trong Quản lý &amp; Thống kê</button>
+      `;
+      document.getElementById('btn-goto-manage-after-reg').addEventListener('click', () => {
+        navigateTo('manage', { manageTab: 'participants' });
+      });
+
+      e.target.reset();
+      renderRegisterOptions(activityId);
+      renderRegisterPreview();
+      showToast('Đăng ký tham gia hoạt động thành công!');
+    } catch (err) {
+      showToast(err.message || 'Đăng ký thất bại. Vui lòng thử lại.', 'error');
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+    }
   }
 
   function exportCsvReport() {
+    if (state.loading || state.error) {
+      showToast('Không thể xuất báo cáo khi chưa tải được dữ liệu từ API.', 'error');
+      return;
+    }
+    if (!state.registrations.length) {
+      showToast('Chưa có dữ liệu người tham gia để xuất báo cáo.', 'error');
+      return;
+    }
+
     const actMap = new Map(state.activities.map((a) => [a.id, a]));
     const headers = [
       'Họ và tên',
@@ -1148,7 +1384,13 @@
 
   // ==================== Event Delegation ====================
   function bindEvents() {
-    document.addEventListener('click', (e) => {
+    document.addEventListener('click', async (e) => {
+      const retryBtn = e.target.closest('[data-retry-load]');
+      if (retryBtn) {
+        await loadData();
+        return;
+      }
+
       const navBtn = e.target.closest('[data-nav]');
       if (navBtn) {
         e.preventDefault();
@@ -1213,30 +1455,52 @@
         const reg = state.registrations.find((r) => r.id === regId);
         if (!reg) return;
         const act = state.activities.find((a) => a.id === reg.activityId);
-        reg.status = newStatus;
-        if (newStatus === 'completed') {
-          if (!reg.hoursRecorded || Number(reg.hoursRecorded) === 0) {
-            reg.hoursRecorded = act ? Number(act.volunteerHours) : 1;
+        const nextHours =
+          newStatus === 'completed'
+            ? Number(reg.hoursRecorded) > 0
+              ? Number(reg.hoursRecorded)
+              : act
+              ? Number(act.volunteerHours)
+              : 1
+            : 0;
+
+        markBtn.disabled = true;
+        try {
+          await GoodDeedsApi.updateRegistration(regId, {
+            status: newStatus,
+            hoursRecorded: nextHours
+          });
+          if (newStatus === 'completed') {
+            showToast(`Đã xác nhận hoàn thành cho ${reg.fullName} (+${formatHours(nextHours)}h).`);
+          } else {
+            showToast(
+              newStatus === 'absent'
+                ? `Đã đánh dấu vắng mặt cho ${reg.fullName}.`
+                : `Đã chuyển ${reg.fullName} về trạng thái đã đăng ký.`
+            );
           }
-          showToast(`Đã xác nhận hoàn thành cho ${reg.fullName} (+${formatHours(reg.hoursRecorded)}h).`);
-        } else {
-          reg.hoursRecorded = 0;
-          showToast(
-            newStatus === 'absent'
-              ? `Đã đánh dấu vắng mặt cho ${reg.fullName}.`
-              : `Đã chuyển ${reg.fullName} về trạng thái đã đăng ký.`
-          );
+          await loadData({ silent: true });
+        } catch (err) {
+          showToast(err.message || 'Không thể cập nhật trạng thái.', 'error');
+        } finally {
+          markBtn.disabled = false;
         }
-        persistAndRefresh();
         return;
       }
 
       const delRegBtn = e.target.closest('[data-delete-reg]');
       if (delRegBtn) {
         const regId = delRegBtn.dataset.deleteReg;
-        state.registrations = state.registrations.filter((r) => r.id !== regId);
-        showToast('Đã xóa lượt đăng ký.');
-        persistAndRefresh();
+        delRegBtn.disabled = true;
+        try {
+          await GoodDeedsApi.deleteRegistration(regId);
+          showToast('Đã xóa lượt đăng ký.');
+          await loadData({ silent: true });
+        } catch (err) {
+          showToast(err.message || 'Không thể xóa lượt đăng ký.', 'error');
+        } finally {
+          delRegBtn.disabled = false;
+        }
         return;
       }
 
@@ -1251,35 +1515,59 @@
       if (toggleCloseBtn) {
         const act = state.activities.find((a) => a.id === toggleCloseBtn.dataset.toggleClose);
         if (!act) return;
-        act.isClosed = !act.isClosed;
-        showToast(act.isClosed ? 'Đã đóng hoạt động.' : 'Đã mở lại hoạt động.');
-        persistAndRefresh();
+        const nextClosed = !act.isClosed;
+        toggleCloseBtn.disabled = true;
+        try {
+          await GoodDeedsApi.toggleActivityClosed(act.id, nextClosed);
+          showToast(nextClosed ? 'Đã đóng hoạt động.' : 'Đã mở lại hoạt động.');
+          await loadData({ silent: true });
+        } catch (err) {
+          showToast(err.message || 'Không thể cập nhật trạng thái hoạt động.', 'error');
+        } finally {
+          toggleCloseBtn.disabled = false;
+        }
         return;
       }
 
       const delActBtn = e.target.closest('[data-delete-activity]');
       if (delActBtn) {
         const actId = delActBtn.dataset.deleteActivity;
-        state.activities = state.activities.filter((a) => a.id !== actId);
-        state.registrations = state.registrations.filter((r) => r.activityId !== actId);
-        showToast('Đã xóa hoạt động và danh sách đăng ký liên quan.');
-        persistAndRefresh();
+        delActBtn.disabled = true;
+        try {
+          await GoodDeedsApi.deleteActivity(actId);
+          showToast('Đã xóa hoạt động và danh sách đăng ký liên quan.');
+          await loadData({ silent: true });
+        } catch (err) {
+          showToast(err.message || 'Không thể xóa hoạt động.', 'error');
+        } finally {
+          delActBtn.disabled = false;
+        }
       }
     });
 
     // Inline hours edit
-    document.addEventListener('change', (e) => {
+    document.addEventListener('change', async (e) => {
       if (e.target.matches('[data-hours-reg]')) {
         const regId = e.target.dataset.hoursReg;
         const reg = state.registrations.find((r) => r.id === regId);
         if (!reg) return;
         const val = Math.max(0, Number(e.target.value) || 0);
-        reg.hoursRecorded = val;
-        if (val > 0 && reg.status !== 'completed') {
-          reg.status = 'completed';
+        const nextStatus = val > 0 ? 'completed' : reg.status;
+
+        e.target.disabled = true;
+        try {
+          await GoodDeedsApi.updateRegistration(regId, {
+            hoursRecorded: val,
+            status: nextStatus
+          });
+          showToast(`Đã cập nhật ${formatHours(val)} giờ cho ${reg.fullName}.`);
+          await loadData({ silent: true });
+        } catch (err) {
+          showToast(err.message || 'Không thể cập nhật số giờ.', 'error');
+          e.target.value = String(Number(reg.hoursRecorded) || 0);
+        } finally {
+          e.target.disabled = false;
         }
-        showToast(`Đã cập nhật ${formatHours(val)} giờ cho ${reg.fullName}.`);
-        persistAndRefresh();
       }
     });
 
@@ -1308,14 +1596,10 @@
     document.getElementById('hours-search').addEventListener('input', renderHoursTable);
 
     document.getElementById('btn-export-csv').addEventListener('click', exportCsvReport);
-    document.getElementById('btn-reset-demo').addEventListener('click', () => {
-      state = GoodDeedsStore.reset();
-      showToast('Đã khôi phục dữ liệu mẫu ban đầu.');
-      renderAll();
-    });
+    document.getElementById('btn-refresh-data').addEventListener('click', () => loadData());
   }
 
   // ==================== Init ====================
   bindEvents();
-  renderAll();
+  loadData();
 })();
