@@ -1,11 +1,13 @@
 /**
- * GoodDeeds — Logic ứng dụng kết nối hoạt động tình nguyện (Dữ liệu thật từ API/Database)
+ * GoodDeeds — Logic ứng dụng kết nối hoạt động tình nguyện (Lưu trữ localStorage)
  */
 (function () {
+  const STORAGE_KEY = 'gooddeeds_storage_v1';
+
   let state = {
     activities: [],
     registrations: [],
-    loading: true,
+    loading: false,
     error: null
   };
 
@@ -198,15 +200,34 @@
     }, 3400);
   }
 
-  async function loadData({ silent = false } = {}) {
-    if (!silent) {
-      state.loading = true;
-      state.error = null;
-      renderAll();
+  function readFromStorage() {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      return { activities: [], registrations: [] };
     }
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.activities) || !Array.isArray(parsed.registrations)) {
+      throw new Error('Dữ liệu lưu trong localStorage không hợp lệ.');
+    }
+    return {
+      activities: parsed.activities,
+      registrations: parsed.registrations
+    };
+  }
 
+  function saveToStorage() {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        activities: state.activities,
+        registrations: state.registrations
+      })
+    );
+  }
+
+  function loadData() {
     try {
-      const data = await GoodDeedsApi.fetchAll();
+      const data = readFromStorage();
       state.activities = data.activities;
       state.registrations = data.registrations;
       state.loading = false;
@@ -215,7 +236,7 @@
       state.activities = [];
       state.registrations = [];
       state.loading = false;
-      state.error = err && err.message ? err.message : 'Không thể tải dữ liệu từ API.';
+      state.error = err && err.message ? err.message : 'Không thể đọc dữ liệu từ localStorage.';
     }
 
     renderAll();
@@ -314,7 +335,7 @@
     }
 
     badgeEl.className = 'badge badge-green';
-    badgeEl.textContent = 'Đã kết nối';
+    badgeEl.textContent = 'Lưu cục bộ';
 
     const stats = computeSummaryStats();
     heroStatsGrid.innerHTML = `
@@ -1164,7 +1185,7 @@
     }
   }
 
-  async function handleActivitySubmit(e) {
+  function handleActivitySubmit(e) {
     e.preventDefault();
     const id = document.getElementById('act-id').value.trim();
     const title = document.getElementById('act-title').value.trim();
@@ -1191,11 +1212,6 @@
       return;
     }
 
-    const submitBtn = document.getElementById('btn-save-activity');
-    const prevText = submitBtn.textContent;
-    submitBtn.disabled = true;
-    submitBtn.textContent = 'Đang lưu...';
-
     const payload = {
       title,
       category,
@@ -1211,26 +1227,40 @@
 
     try {
       if (id) {
-        await GoodDeedsApi.updateActivity(id, payload);
+        const idx = state.activities.findIndex((a) => a.id === id);
+        if (idx === -1) {
+          showToast('Không tìm thấy hoạt động cần cập nhật.', 'error');
+          return;
+        }
+        state.activities[idx] = {
+          ...state.activities[idx],
+          ...payload
+        };
+        saveToStorage();
         showToast('Đã cập nhật thông tin hoạt động.');
       } else {
-        await GoodDeedsApi.createActivity({ ...payload, isClosed: false });
+        const newAct = {
+          id: 'act-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+          ...payload,
+          isClosed: false,
+          createdAt: new Date().toISOString()
+        };
+        state.activities.unshift(newAct);
+        saveToStorage();
         showToast('Đã đăng hoạt động mới thành công!');
       }
+      state.error = null;
       closeModal('modal-activity-form');
-      await loadData({ silent: true });
+      renderAll();
     } catch (err) {
-      showToast(err.message || 'Không thể lưu hoạt động.', 'error');
-    } finally {
-      submitBtn.disabled = false;
-      submitBtn.textContent = prevText;
+      showToast(err && err.message ? err.message : 'Không thể lưu hoạt động vào localStorage.', 'error');
     }
   }
 
-  async function handleRegistrationSubmit(e) {
+  function handleRegistrationSubmit(e) {
     e.preventDefault();
     if (state.loading || state.error) {
-      showToast('Chưa có dữ liệu hoạt động từ API để đăng ký.', 'error');
+      showToast('Dữ liệu hiện chưa sẵn sàng để đăng ký.', 'error');
       return;
     }
 
@@ -1274,11 +1304,9 @@
       return;
     }
 
-    const submitBtn = e.target.querySelector('button[type="submit"]');
-    if (submitBtn) submitBtn.disabled = true;
-
     try {
-      await GoodDeedsApi.createRegistration({
+      const newReg = {
+        id: 'reg-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
         activityId,
         fullName,
         studentId,
@@ -1286,10 +1314,15 @@
         phone,
         email,
         role,
-        note
-      });
+        note,
+        status: 'registered',
+        hoursRecorded: 0,
+        createdAt: new Date().toISOString()
+      };
 
-      await loadData({ silent: true });
+      state.registrations.unshift(newReg);
+      saveToStorage();
+      renderAll();
 
       const updatedAct = state.activities.find((a) => a.id === activityId) || act;
       const successCard = document.getElementById('reg-success-card');
@@ -1311,9 +1344,7 @@
       renderRegisterPreview();
       showToast('Đăng ký tham gia hoạt động thành công!');
     } catch (err) {
-      showToast(err.message || 'Đăng ký thất bại. Vui lòng thử lại.', 'error');
-    } finally {
-      if (submitBtn) submitBtn.disabled = false;
+      showToast(err && err.message ? err.message : 'Đăng ký thất bại. Vui lòng thử lại.', 'error');
     }
   }
 
@@ -1384,10 +1415,10 @@
 
   // ==================== Event Delegation ====================
   function bindEvents() {
-    document.addEventListener('click', async (e) => {
+    document.addEventListener('click', (e) => {
       const retryBtn = e.target.closest('[data-retry-load]');
       if (retryBtn) {
-        await loadData();
+        loadData();
         return;
       }
 
@@ -1464,12 +1495,10 @@
               : 1
             : 0;
 
-        markBtn.disabled = true;
         try {
-          await GoodDeedsApi.updateRegistration(regId, {
-            status: newStatus,
-            hoursRecorded: nextHours
-          });
+          reg.status = newStatus;
+          reg.hoursRecorded = nextHours;
+          saveToStorage();
           if (newStatus === 'completed') {
             showToast(`Đã xác nhận hoàn thành cho ${reg.fullName} (+${formatHours(nextHours)}h).`);
           } else {
@@ -1479,11 +1508,9 @@
                 : `Đã chuyển ${reg.fullName} về trạng thái đã đăng ký.`
             );
           }
-          await loadData({ silent: true });
+          renderAll();
         } catch (err) {
-          showToast(err.message || 'Không thể cập nhật trạng thái.', 'error');
-        } finally {
-          markBtn.disabled = false;
+          showToast(err && err.message ? err.message : 'Không thể cập nhật trạng thái.', 'error');
         }
         return;
       }
@@ -1491,15 +1518,13 @@
       const delRegBtn = e.target.closest('[data-delete-reg]');
       if (delRegBtn) {
         const regId = delRegBtn.dataset.deleteReg;
-        delRegBtn.disabled = true;
         try {
-          await GoodDeedsApi.deleteRegistration(regId);
+          state.registrations = state.registrations.filter((r) => r.id !== regId);
+          saveToStorage();
           showToast('Đã xóa lượt đăng ký.');
-          await loadData({ silent: true });
+          renderAll();
         } catch (err) {
-          showToast(err.message || 'Không thể xóa lượt đăng ký.', 'error');
-        } finally {
-          delRegBtn.disabled = false;
+          showToast(err && err.message ? err.message : 'Không thể xóa lượt đăng ký.', 'error');
         }
         return;
       }
@@ -1516,15 +1541,13 @@
         const act = state.activities.find((a) => a.id === toggleCloseBtn.dataset.toggleClose);
         if (!act) return;
         const nextClosed = !act.isClosed;
-        toggleCloseBtn.disabled = true;
         try {
-          await GoodDeedsApi.toggleActivityClosed(act.id, nextClosed);
+          act.isClosed = nextClosed;
+          saveToStorage();
           showToast(nextClosed ? 'Đã đóng hoạt động.' : 'Đã mở lại hoạt động.');
-          await loadData({ silent: true });
+          renderAll();
         } catch (err) {
-          showToast(err.message || 'Không thể cập nhật trạng thái hoạt động.', 'error');
-        } finally {
-          toggleCloseBtn.disabled = false;
+          showToast(err && err.message ? err.message : 'Không thể cập nhật trạng thái hoạt động.', 'error');
         }
         return;
       }
@@ -1532,21 +1555,20 @@
       const delActBtn = e.target.closest('[data-delete-activity]');
       if (delActBtn) {
         const actId = delActBtn.dataset.deleteActivity;
-        delActBtn.disabled = true;
         try {
-          await GoodDeedsApi.deleteActivity(actId);
+          state.activities = state.activities.filter((a) => a.id !== actId);
+          state.registrations = state.registrations.filter((r) => r.activityId !== actId);
+          saveToStorage();
           showToast('Đã xóa hoạt động và danh sách đăng ký liên quan.');
-          await loadData({ silent: true });
+          renderAll();
         } catch (err) {
-          showToast(err.message || 'Không thể xóa hoạt động.', 'error');
-        } finally {
-          delActBtn.disabled = false;
+          showToast(err && err.message ? err.message : 'Không thể xóa hoạt động.', 'error');
         }
       }
     });
 
     // Inline hours edit
-    document.addEventListener('change', async (e) => {
+    document.addEventListener('change', (e) => {
       if (e.target.matches('[data-hours-reg]')) {
         const regId = e.target.dataset.hoursReg;
         const reg = state.registrations.find((r) => r.id === regId);
@@ -1554,19 +1576,15 @@
         const val = Math.max(0, Number(e.target.value) || 0);
         const nextStatus = val > 0 ? 'completed' : reg.status;
 
-        e.target.disabled = true;
         try {
-          await GoodDeedsApi.updateRegistration(regId, {
-            hoursRecorded: val,
-            status: nextStatus
-          });
+          reg.hoursRecorded = val;
+          reg.status = nextStatus;
+          saveToStorage();
           showToast(`Đã cập nhật ${formatHours(val)} giờ cho ${reg.fullName}.`);
-          await loadData({ silent: true });
+          renderAll();
         } catch (err) {
-          showToast(err.message || 'Không thể cập nhật số giờ.', 'error');
+          showToast(err && err.message ? err.message : 'Không thể cập nhật số giờ.', 'error');
           e.target.value = String(Number(reg.hoursRecorded) || 0);
-        } finally {
-          e.target.disabled = false;
         }
       }
     });
