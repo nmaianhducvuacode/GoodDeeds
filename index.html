@@ -5,7 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>GoodDeeds — Kết nối hoạt động tình nguyện</title>
   <meta name="description" content="Nền tảng tập hợp các hoạt động thiện nguyện tại trường, giúp học sinh sinh viên dễ dàng tìm kiếm, đăng ký tham gia và theo dõi giờ tình nguyện." />
-  <meta name="gooddeeds-api-base" content="" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -777,6 +776,10 @@
   <!-- Toast Container -->
   <div class="toast-container" id="toast-container" aria-live="polite"></div>
 
+  <!-- Firebase SDK (Compat v10) & Cấu hình -->
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+  <script src="firebase-config.js"></script>
   <script src="data.js"></script>
   <script src="app.js"></script>
 </body>

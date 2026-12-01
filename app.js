@@ -1,25 +1,31 @@
 /**
- * GoodDeeds — Logic ứng dụng kết nối hoạt động tình nguyện (Lưu trữ localStorage)
+ * GoodDeeds — Logic ứng dụng kết nối hoạt động tình nguyện (Firebase Realtime Database)
  */
 (function () {
-  const STORAGE_KEY = 'gooddeeds_storage_v1';
-  const ADMIN_SESSION_KEY = 'gooddeeds_admin_session_v1';
   const ADMIN_USERNAME = 'Thầy King Dương Vương';
   const ADMIN_PASSWORD = 'mornachprime';
   const DEFAULT_TARGET_HOURS = 12;
+  const TAB_SID_PREFIX = 'GOODDEEDS_SID:';
 
   let state = {
     activities: [],
     registrations: [],
     profiles: {},
+    admins: [],
     adminUser: null,
-    loading: false,
+    adminSessionId: null,
+    connected: false,
+    loading: true,
     error: null
   };
 
+  let rawFirebaseProfiles = {};
+  let unsubscribeRealtime = null;
   let currentPage = 'home';
   let currentManageTab = 'participants';
   let selectedActivityCategory = 'Tất cả';
+  let openDetailActivityId = null;
+  let openPersonKey = null;
 
   const AVATAR_COLORS = ['#10B981', '#0EA5E9', '#F59E0B', '#8B5CF6'];
 
@@ -116,21 +122,21 @@
   function renderErrorHtml(errorMessage) {
     return `
       <div class="error-state" role="alert">
-        <p><strong>Lỗi tải dữ liệu:</strong> ${escapeHtml(errorMessage || 'Không thể đọc dữ liệu từ localStorage.')}</p>
+        <p><strong>Lỗi tải dữ liệu:</strong> ${escapeHtml(errorMessage || 'Không thể kết nối dữ liệu Firebase Realtime Database.')}</p>
         <button type="button" class="btn btn-outline btn-sm" data-retry-load>Thử tải lại</button>
       </div>
     `;
   }
 
   // ==================== Profiles & Performance ====================
-  function buildProfilesMap() {
+  function buildProfilesMap(sourceProfiles = rawFirebaseProfiles) {
     const activityMap = new Map(state.activities.map((a) => [a.id, a]));
     const nextProfiles = {};
 
     for (const reg of state.registrations) {
       const key = getPersonKey(reg);
       if (!nextProfiles[key]) {
-        const prev = state.profiles[key];
+        const prev = (sourceProfiles && sourceProfiles[key]) || state.profiles[key];
         const prevTarget = prev && Number(prev.targetHours) > 0 ? Number(prev.targetHours) : DEFAULT_TARGET_HOURS;
         nextProfiles[key] = {
           key,
@@ -176,9 +182,17 @@
     return nextProfiles;
   }
 
-  function syncProfilesAndSave() {
-    state.profiles = buildProfilesMap();
-    saveToStorage();
+  async function syncProfilesAndStatsToFirebase(affectedKeys = null, removeKeys = []) {
+    const nextProfiles = buildProfilesMap(rawFirebaseProfiles);
+    state.profiles = nextProfiles;
+    const summaryStats = computeSummaryStats();
+    const options = {};
+    if (Array.isArray(affectedKeys)) {
+      options.keys = affectedKeys;
+    } else if (Array.isArray(removeKeys) && removeKeys.length > 0) {
+      options.removeKeys = removeKeys;
+    }
+    await GoodDeedsFirebase.syncProfilesAndStats(nextProfiles, summaryStats, options);
   }
 
   function computeSummaryStats() {
@@ -241,7 +255,7 @@
       });
     }
 
-    const profilesMap = buildProfilesMap();
+    const profilesMap = buildProfilesMap(rawFirebaseProfiles);
     const list = Object.values(profilesMap).map((profile) => ({
       ...profile,
       entries: entriesByKey.get(profile.key) || []
@@ -266,88 +280,160 @@
     }, 3400);
   }
 
-  // ==================== Storage & Admin Session ====================
-  function readFromStorage() {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      return { activities: [], registrations: [], profiles: {} };
+  // ==================== Firebase Realtime & Admin Session ====================
+  function getTabSessionId() {
+    if (typeof window.name === 'string' && window.name.startsWith(TAB_SID_PREFIX)) {
+      return window.name.slice(TAB_SID_PREFIX.length).trim();
     }
-    const parsed = JSON.parse(raw);
-    if (!parsed || !Array.isArray(parsed.activities) || !Array.isArray(parsed.registrations)) {
-      throw new Error('Dữ liệu lưu trong localStorage không hợp lệ.');
-    }
-    return {
-      activities: parsed.activities,
-      registrations: parsed.registrations,
-      profiles: parsed.profiles && typeof parsed.profiles === 'object' ? parsed.profiles : {}
-    };
+    return '';
   }
 
-  function saveToStorage() {
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        activities: state.activities,
-        registrations: state.registrations,
-        profiles: state.profiles
-      })
-    );
+  function setTabSessionId(sessionId) {
+    if (sessionId) {
+      window.name = TAB_SID_PREFIX + sessionId;
+    } else if (typeof window.name === 'string' && window.name.startsWith(TAB_SID_PREFIX)) {
+      window.name = '';
+    }
   }
 
-  function loadAdminSession() {
-    try {
-      const raw = localStorage.getItem(ADMIN_SESSION_KEY);
-      if (!raw) {
-        state.adminUser = null;
-        return;
-      }
-      const parsed = JSON.parse(raw);
-      if (parsed && parsed.username === ADMIN_USERNAME) {
-        state.adminUser = parsed.username;
-      } else {
-        state.adminUser = null;
-      }
-    } catch (err) {
+  async function loadAdminSession() {
+    const sid = getTabSessionId();
+    if (!sid) {
       state.adminUser = null;
+      state.adminSessionId = null;
+      return;
+    }
+    const session = await GoodDeedsFirebase.getAdminSession(sid);
+    if (session && session.username) {
+      state.adminUser = session.username;
+      state.adminSessionId = sid;
+    } else {
+      state.adminUser = null;
+      state.adminSessionId = null;
+      setTabSessionId('');
     }
   }
 
-  function saveAdminSession(username) {
+  async function saveAdminSession(username) {
+    const sessionId = 'sess-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+    const sessionObj = {
+      sessionId,
+      username,
+      loggedInAt: new Date().toISOString()
+    };
+    await GoodDeedsFirebase.createAdminSession(sessionObj);
     state.adminUser = username;
-    localStorage.setItem(
-      ADMIN_SESSION_KEY,
-      JSON.stringify({
-        username,
-        loggedInAt: new Date().toISOString()
-      })
-    );
+    state.adminSessionId = sessionId;
+    setTabSessionId(sessionId);
   }
 
-  function clearAdminSession() {
+  async function clearAdminSession() {
+    const sid = state.adminSessionId || getTabSessionId();
     state.adminUser = null;
-    localStorage.removeItem(ADMIN_SESSION_KEY);
+    state.adminSessionId = null;
+    setTabSessionId('');
+    if (sid) {
+      await GoodDeedsFirebase.deleteAdminSession(sid);
+    }
   }
 
-  function loadData() {
-    loadAdminSession();
+  function refreshOpenModalsIfAny() {
+    const detailModal = document.getElementById('modal-activity-detail');
+    if (detailModal && !detailModal.classList.contains('hidden') && openDetailActivityId) {
+      const exists = state.activities.some((a) => a.id === openDetailActivityId);
+      if (exists) {
+        openActivityDetailModal(openDetailActivityId);
+      } else {
+        closeModal('modal-activity-detail');
+      }
+    }
+
+    const personModal = document.getElementById('modal-person-hours');
+    if (personModal && !personModal.classList.contains('hidden') && openPersonKey) {
+      const targetInput = document.getElementById('person-target-input');
+      const isEditingTarget = targetInput && document.activeElement === targetInput;
+      if (!isEditingTarget) {
+        const exists = computeVolunteerHoursList().some((p) => p.key === openPersonKey);
+        if (exists) {
+          openPersonHoursModal(openPersonKey);
+        } else {
+          closeModal('modal-person-hours');
+        }
+      }
+    }
+  }
+
+  async function loadData() {
+    if (typeof unsubscribeRealtime === 'function') {
+      unsubscribeRealtime();
+      unsubscribeRealtime = null;
+    }
+
+    state.loading = true;
+    state.error = null;
+    renderAll();
+
     try {
-      const data = readFromStorage();
-      state.activities = data.activities;
-      state.registrations = data.registrations;
-      state.profiles = data.profiles;
-      state.profiles = buildProfilesMap();
-      saveToStorage();
-      state.loading = false;
-      state.error = null;
+      GoodDeedsFirebase.init();
+      await GoodDeedsFirebase.ensureDefaultAdmin(ADMIN_USERNAME, ADMIN_PASSWORD);
+      await loadAdminSession();
+
+      const ready = {
+        activities: false,
+        registrations: false,
+        profiles: false,
+        admins: false
+      };
+
+      const onStreamUpdated = (key) => {
+        ready[key] = true;
+        state.profiles = buildProfilesMap(rawFirebaseProfiles);
+        if (ready.activities && ready.registrations && ready.profiles && ready.admins) {
+          state.loading = false;
+          state.error = null;
+          renderAll();
+          refreshOpenModalsIfAny();
+        }
+      };
+
+      unsubscribeRealtime = GoodDeedsFirebase.subscribeAll({
+        onActivities: (activities) => {
+          state.activities = activities;
+          onStreamUpdated('activities');
+        },
+        onRegistrations: (registrations) => {
+          state.registrations = registrations;
+          onStreamUpdated('registrations');
+        },
+        onProfiles: (profilesMap) => {
+          rawFirebaseProfiles = profilesMap || {};
+          onStreamUpdated('profiles');
+        },
+        onAdmins: (admins) => {
+          state.admins = admins;
+          onStreamUpdated('admins');
+        },
+        onConnectionChange: (isConnected) => {
+          state.connected = isConnected;
+          if (!state.loading && !state.error) {
+            renderHomeConnectionBadge();
+          }
+        },
+        onError: (errMsg) => {
+          state.loading = false;
+          state.error = errMsg || 'Không thể kết nối Firebase Realtime Database.';
+          renderAll();
+        }
+      });
     } catch (err) {
       state.activities = [];
       state.registrations = [];
       state.profiles = {};
+      state.admins = [];
       state.loading = false;
-      state.error = err && err.message ? err.message : 'Không thể đọc dữ liệu từ localStorage.';
+      state.error = err && err.message ? err.message : 'Không thể kết nối Firebase Realtime Database.';
+      renderAll();
     }
-
-    renderAll();
   }
 
   // ==================== Navigation & Modals ====================
@@ -396,6 +482,8 @@
   function closeModal(id) {
     const el = document.getElementById(id);
     if (el) el.classList.add('hidden');
+    if (id === 'modal-activity-detail') openDetailActivityId = null;
+    if (id === 'modal-person-hours') openPersonKey = null;
   }
 
   // ==================== Render: Header & Admin State ====================
@@ -415,9 +503,26 @@
     }
   }
 
+  function renderHomeConnectionBadge() {
+    const badgeEl = document.getElementById('hero-connection-badge');
+    if (!badgeEl) return;
+    if (state.loading) {
+      badgeEl.className = 'badge badge-gray';
+      badgeEl.textContent = 'Đang tải...';
+    } else if (state.error) {
+      badgeEl.className = 'badge badge-rose';
+      badgeEl.textContent = 'Lỗi dữ liệu';
+    } else if (state.connected) {
+      badgeEl.className = 'badge badge-green';
+      badgeEl.textContent = 'Thời gian thực';
+    } else {
+      badgeEl.className = 'badge badge-amber';
+      badgeEl.textContent = 'Đang kết nối...';
+    }
+  }
+
   // ==================== Render: Home ====================
   function renderHome() {
-    const badgeEl = document.getElementById('hero-connection-badge');
     const heroStatsGrid = document.getElementById('hero-stats-grid');
     const avatarStack = document.getElementById('hero-avatar-stack');
     const trustText = document.getElementById('home-trust-text');
@@ -425,9 +530,9 @@
     const featuredEl = document.getElementById('home-featured-activities');
     const topEl = document.getElementById('home-top-volunteers');
 
+    renderHomeConnectionBadge();
+
     if (state.loading) {
-      badgeEl.className = 'badge badge-gray';
-      badgeEl.textContent = 'Đang tải...';
       heroStatsGrid.innerHTML = `
         <div class="hero-stat-box"><strong>--</strong><span>Hoạt động</span></div>
         <div class="hero-stat-box"><strong>--</strong><span>Tình nguyện viên</span></div>
@@ -443,8 +548,6 @@
     }
 
     if (state.error) {
-      badgeEl.className = 'badge badge-rose';
-      badgeEl.textContent = 'Lỗi dữ liệu';
       heroStatsGrid.innerHTML = `
         <div class="hero-stat-box"><strong>--</strong><span>Hoạt động</span></div>
         <div class="hero-stat-box"><strong>--</strong><span>Tình nguyện viên</span></div>
@@ -452,15 +555,12 @@
       `;
       avatarStack.classList.add('hidden');
       avatarStack.innerHTML = '';
-      trustText.textContent = 'Không thể tải dữ liệu thống kê do lỗi lưu trữ.';
+      trustText.textContent = 'Không thể tải dữ liệu thống kê do lỗi kết nối Firebase.';
       nextWrap.innerHTML = renderErrorHtml(state.error);
       featuredEl.innerHTML = renderErrorHtml(state.error);
       topEl.innerHTML = renderErrorHtml(state.error);
       return;
     }
-
-    badgeEl.className = 'badge badge-green';
-    badgeEl.textContent = 'Lưu cục bộ';
 
     const publicActivities = getPublicActivities();
     const stats = computeSummaryStats();
@@ -1279,7 +1379,11 @@
 
     const pendingContainer = document.getElementById('admin-pending-list');
     if (pendingContainer) {
-      if (!pendingList.length) {
+      if (state.loading) {
+        pendingContainer.innerHTML = renderLoadingHtml('Đang tải danh sách chờ duyệt...');
+      } else if (state.error) {
+        pendingContainer.innerHTML = renderErrorHtml(state.error);
+      } else if (!pendingList.length) {
         pendingContainer.innerHTML = `<div class="empty-state">Không có hoạt động nào đang chờ duyệt.</div>`;
       } else {
         pendingContainer.innerHTML = pendingList
@@ -1319,6 +1423,15 @@
     const reviewedBody = document.getElementById('admin-reviewed-table-body');
     const filterEl = document.getElementById('admin-reviewed-filter');
     if (reviewedBody) {
+      if (state.loading) {
+        reviewedBody.innerHTML = `<tr><td colspan="5">${renderLoadingHtml('Đang tải lịch sử kiểm duyệt...')}</td></tr>`;
+        return;
+      }
+      if (state.error) {
+        reviewedBody.innerHTML = `<tr><td colspan="5">${renderErrorHtml(state.error)}</td></tr>`;
+        return;
+      }
+
       const filterVal = filterEl ? filterEl.value : 'all';
       const reviewed = state.activities.filter((a) => {
         const st = getApprovalStatus(a);
@@ -1411,6 +1524,7 @@
   function openActivityDetailModal(activityId) {
     const act = state.activities.find((a) => a.id === activityId);
     if (!act) return;
+    openDetailActivityId = activityId;
 
     const catMeta = getCategoryMeta(act.category);
     const status = getActivityStatus(act);
@@ -1474,6 +1588,7 @@
   function openPersonHoursModal(personKey) {
     const person = computeVolunteerHoursList().find((p) => p.key === personKey);
     if (!person) return;
+    openPersonKey = personKey;
 
     const badge = getPersonBadge(person.completedHours);
     document.getElementById('person-modal-title').textContent = `Hồ sơ: ${person.fullName}`;
@@ -1506,7 +1621,7 @@
       <div class="target-editor-row">
         <div>
           <strong style="font-size:0.88rem;">Chỉ tiêu giờ tình nguyện</strong>
-          <div class="muted-text" style="font-size:0.8rem;">Mặc định ${DEFAULT_TARGET_HOURS} giờ (lưu trong localStorage)</div>
+          <div class="muted-text" style="font-size:0.8rem;">Mặc định ${DEFAULT_TARGET_HOURS} giờ (lưu trên Firebase)</div>
         </div>
         <div class="target-editor-controls">
           <input
@@ -1566,8 +1681,13 @@
     }
   }
 
-  function handleActivitySubmit(e) {
+  async function handleActivitySubmit(e) {
     e.preventDefault();
+    if (state.loading || state.error) {
+      showToast('Dữ liệu Firebase chưa sẵn sàng. Vui lòng thử lại.', 'error');
+      return;
+    }
+
     const id = document.getElementById('act-id').value.trim();
     const title = document.getElementById('act-title').value.trim();
     const category = document.getElementById('act-category').value;
@@ -1606,6 +1726,9 @@
       description
     };
 
+    const submitBtn = document.getElementById('btn-save-activity');
+    if (submitBtn) submitBtn.disabled = true;
+
     try {
       if (id) {
         const idx = state.activities.findIndex((a) => a.id === id);
@@ -1617,7 +1740,8 @@
           ...state.activities[idx],
           ...payload
         };
-        syncProfilesAndSave();
+        await GoodDeedsFirebase.updateActivity(id, payload);
+        await syncProfilesAndStatsToFirebase();
         showToast('Đã cập nhật thông tin hoạt động.');
       } else {
         const newAct = {
@@ -1627,19 +1751,18 @@
           approvalStatus: 'pending',
           createdAt: new Date().toISOString()
         };
-        state.activities.unshift(newAct);
-        syncProfilesAndSave();
+        await GoodDeedsFirebase.saveActivity(newAct);
         showToast('Đã gửi hoạt động! Bài đăng đang chờ quản trị viên duyệt.');
       }
-      state.error = null;
       closeModal('modal-activity-form');
-      renderAll();
     } catch (err) {
-      showToast(err && err.message ? err.message : 'Không thể lưu hoạt động vào localStorage.', 'error');
+      showToast(err && err.message ? err.message : 'Không thể lưu hoạt động lên Firebase.', 'error');
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
     }
   }
 
-  function handleRegistrationSubmit(e) {
+  async function handleRegistrationSubmit(e) {
     e.preventDefault();
     if (state.loading || state.error) {
       showToast('Dữ liệu hiện chưa sẵn sàng để đăng ký.', 'error');
@@ -1686,6 +1809,9 @@
       return;
     }
 
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
+
     try {
       const newReg = {
         id: 'reg-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
@@ -1702,9 +1828,12 @@
         createdAt: new Date().toISOString()
       };
 
-      state.registrations.unshift(newReg);
-      syncProfilesAndSave();
-      renderAll();
+      await GoodDeedsFirebase.saveRegistration(newReg);
+      if (!state.registrations.some((r) => r.id === newReg.id)) {
+        state.registrations.unshift(newReg);
+      }
+      const pKey = getPersonKey(newReg);
+      await syncProfilesAndStatsToFirebase([pKey]);
 
       const updatedAct = state.activities.find((a) => a.id === activityId) || act;
       const successCard = document.getElementById('reg-success-card');
@@ -1727,10 +1856,12 @@
       showToast('Đăng ký tham gia hoạt động thành công!');
     } catch (err) {
       showToast(err && err.message ? err.message : 'Đăng ký thất bại. Vui lòng thử lại.', 'error');
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
     }
   }
 
-  function handleAdminLoginSubmit(e) {
+  async function handleAdminLoginSubmit(e) {
     e.preventDefault();
     const usernameInput = document.getElementById('admin-username');
     const passwordInput = document.getElementById('admin-password');
@@ -1739,27 +1870,51 @@
     const username = (usernameInput.value || '').trim();
     const password = passwordInput.value || '';
 
-    if (username !== ADMIN_USERNAME || password !== ADMIN_PASSWORD) {
+    if (state.loading || state.error) {
       if (errorEl) {
-        errorEl.textContent = 'Tên đăng nhập hoặc mật khẩu quản trị không đúng.';
+        errorEl.textContent = 'Đang kết nối Firebase, vui lòng đợi trong giây lát rồi thử lại.';
         errorEl.classList.remove('hidden');
       }
-      showToast('Đăng nhập quản trị thất bại.', 'error');
       return;
     }
 
-    if (errorEl) {
-      errorEl.textContent = '';
-      errorEl.classList.add('hidden');
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
+
+    try {
+      const adminsList = state.admins.length
+        ? state.admins
+        : [{ username: ADMIN_USERNAME, password: ADMIN_PASSWORD }];
+      const matched = adminsList.find(
+        (a) => a.username === username && a.password === password
+      );
+
+      if (!matched) {
+        if (errorEl) {
+          errorEl.textContent = 'Tên đăng nhập hoặc mật khẩu quản trị không đúng.';
+          errorEl.classList.remove('hidden');
+        }
+        showToast('Đăng nhập quản trị thất bại.', 'error');
+        return;
+      }
+
+      if (errorEl) {
+        errorEl.textContent = '';
+        errorEl.classList.add('hidden');
+      }
+      await saveAdminSession(matched.username);
+      e.target.reset();
+      renderAll();
+      showToast(`Đăng nhập thành công! Xin chào ${matched.username}.`);
+    } catch (err) {
+      showToast(err && err.message ? err.message : 'Không thể đăng nhập quản trị.', 'error');
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
     }
-    saveAdminSession(ADMIN_USERNAME);
-    e.target.reset();
-    renderAll();
-    showToast(`Đăng nhập thành công! Xin chào ${ADMIN_USERNAME}.`);
   }
 
-  function handleAdminLogout() {
-    clearAdminSession();
+  async function handleAdminLogout() {
+    await clearAdminSession();
     renderAll();
     showToast('Đã đăng xuất tài khoản quản trị.');
   }
@@ -1831,7 +1986,7 @@
 
   // ==================== Event Delegation ====================
   function bindEvents() {
-    document.addEventListener('click', (e) => {
+    document.addEventListener('click', async (e) => {
       const retryBtn = e.target.closest('[data-retry-load]');
       if (retryBtn) {
         loadData();
@@ -1882,15 +2037,29 @@
         const personKey = saveTargetBtn.dataset.saveTarget;
         const input = document.getElementById('person-target-input');
         const nextTarget = Math.max(1, Number(input ? input.value : DEFAULT_TARGET_HOURS) || DEFAULT_TARGET_HOURS);
-        if (!state.profiles[personKey]) {
-          state.profiles[personKey] = { key: personKey, targetHours: nextTarget };
-        } else {
-          state.profiles[personKey].targetHours = nextTarget;
+        saveTargetBtn.disabled = true;
+        try {
+          if (!rawFirebaseProfiles[personKey]) {
+            rawFirebaseProfiles[personKey] = { key: personKey, targetHours: nextTarget };
+          } else {
+            rawFirebaseProfiles[personKey] = {
+              ...rawFirebaseProfiles[personKey],
+              targetHours: nextTarget
+            };
+          }
+          const updatedProfiles = buildProfilesMap(rawFirebaseProfiles);
+          state.profiles = updatedProfiles;
+          if (updatedProfiles[personKey]) {
+            await GoodDeedsFirebase.updateProfile(personKey, updatedProfiles[personKey]);
+          }
+          renderAll();
+          openPersonHoursModal(personKey);
+          showToast(`Đã cập nhật chỉ tiêu cá nhân thành ${formatHours(nextTarget)} giờ.`);
+        } catch (err) {
+          showToast(err && err.message ? err.message : 'Không thể lưu chỉ tiêu lên Firebase.', 'error');
+        } finally {
+          saveTargetBtn.disabled = false;
         }
-        syncProfilesAndSave();
-        renderAll();
-        openPersonHoursModal(personKey);
-        showToast(`Đã cập nhật chỉ tiêu cá nhân thành ${formatHours(nextTarget)} giờ.`);
         return;
       }
 
@@ -1907,7 +2076,7 @@
       }
 
       if (e.target.classList.contains('modal-backdrop')) {
-        e.target.classList.add('hidden');
+        closeModal(e.target.id);
         return;
       }
 
@@ -1920,12 +2089,22 @@
         }
         const act = state.activities.find((a) => a.id === approveBtn.dataset.approveActivity);
         if (!act) return;
-        act.approvalStatus = 'approved';
-        act.reviewedAt = new Date().toISOString();
-        act.reviewedBy = state.adminUser;
-        syncProfilesAndSave();
-        renderAll();
-        showToast(`Đã duyệt hoạt động "${act.title}".`);
+        approveBtn.disabled = true;
+        try {
+          const patch = {
+            approvalStatus: 'approved',
+            reviewedAt: new Date().toISOString(),
+            reviewedBy: state.adminUser
+          };
+          Object.assign(act, patch);
+          await GoodDeedsFirebase.updateActivity(act.id, patch);
+          await syncProfilesAndStatsToFirebase([]);
+          showToast(`Đã duyệt hoạt động "${act.title}".`);
+        } catch (err) {
+          showToast(err && err.message ? err.message : 'Không thể duyệt hoạt động.', 'error');
+        } finally {
+          approveBtn.disabled = false;
+        }
         return;
       }
 
@@ -1937,12 +2116,22 @@
         }
         const act = state.activities.find((a) => a.id === rejectBtn.dataset.rejectActivity);
         if (!act) return;
-        act.approvalStatus = 'rejected';
-        act.reviewedAt = new Date().toISOString();
-        act.reviewedBy = state.adminUser;
-        syncProfilesAndSave();
-        renderAll();
-        showToast(`Đã từ chối hoạt động "${act.title}".`);
+        rejectBtn.disabled = true;
+        try {
+          const patch = {
+            approvalStatus: 'rejected',
+            reviewedAt: new Date().toISOString(),
+            reviewedBy: state.adminUser
+          };
+          Object.assign(act, patch);
+          await GoodDeedsFirebase.updateActivity(act.id, patch);
+          await syncProfilesAndStatsToFirebase([]);
+          showToast(`Đã từ chối hoạt động "${act.title}".`);
+        } catch (err) {
+          showToast(err && err.message ? err.message : 'Không thể từ chối hoạt động.', 'error');
+        } finally {
+          rejectBtn.disabled = false;
+        }
         return;
       }
 
@@ -1963,12 +2152,18 @@
               : 1
             : 0;
 
+        markBtn.disabled = true;
         try {
           reg.status = newStatus;
           reg.hoursRecorded = nextHours;
-          syncProfilesAndSave();
+          await GoodDeedsFirebase.updateRegistration(regId, {
+            status: newStatus,
+            hoursRecorded: nextHours
+          });
+          const pKey = getPersonKey(reg);
+          await syncProfilesAndStatsToFirebase([pKey]);
+
           if (newStatus === 'completed') {
-            const pKey = getPersonKey(reg);
             const prof = state.profiles[pKey];
             const pctInfo = prof ? ` — Hoàn thành ${prof.completionPercent}% chỉ tiêu` : '';
             showToast(`Đã xác nhận hoàn thành cho ${reg.fullName} (+${formatHours(nextHours)}h${pctInfo}).`);
@@ -1979,9 +2174,10 @@
                 : `Đã chuyển ${reg.fullName} về trạng thái đã đăng ký.`
             );
           }
-          renderAll();
         } catch (err) {
           showToast(err && err.message ? err.message : 'Không thể cập nhật trạng thái.', 'error');
+        } finally {
+          markBtn.disabled = false;
         }
         return;
       }
@@ -1989,13 +2185,18 @@
       const delRegBtn = e.target.closest('[data-delete-reg]');
       if (delRegBtn) {
         const regId = delRegBtn.dataset.deleteReg;
+        const targetReg = state.registrations.find((r) => r.id === regId);
+        const pKey = targetReg ? getPersonKey(targetReg) : null;
+        delRegBtn.disabled = true;
         try {
+          await GoodDeedsFirebase.deleteRegistration(regId);
           state.registrations = state.registrations.filter((r) => r.id !== regId);
-          syncProfilesAndSave();
+          await syncProfilesAndStatsToFirebase(pKey ? [pKey] : []);
           showToast('Đã xóa lượt đăng ký.');
-          renderAll();
         } catch (err) {
           showToast(err && err.message ? err.message : 'Không thể xóa lượt đăng ký.', 'error');
+        } finally {
+          delRegBtn.disabled = false;
         }
         return;
       }
@@ -2012,13 +2213,16 @@
         const act = state.activities.find((a) => a.id === toggleCloseBtn.dataset.toggleClose);
         if (!act) return;
         const nextClosed = !act.isClosed;
+        toggleCloseBtn.disabled = true;
         try {
           act.isClosed = nextClosed;
-          syncProfilesAndSave();
+          await GoodDeedsFirebase.updateActivity(act.id, { isClosed: nextClosed });
+          await syncProfilesAndStatsToFirebase([]);
           showToast(nextClosed ? 'Đã đóng hoạt động.' : 'Đã mở lại hoạt động.');
-          renderAll();
         } catch (err) {
           showToast(err && err.message ? err.message : 'Không thể cập nhật trạng thái hoạt động.', 'error');
+        } finally {
+          toggleCloseBtn.disabled = false;
         }
         return;
       }
@@ -2026,36 +2230,46 @@
       const delActBtn = e.target.closest('[data-delete-activity]');
       if (delActBtn) {
         const actId = delActBtn.dataset.deleteActivity;
+        const affectedRegs = state.registrations.filter((r) => r.activityId === actId);
+        const regIdsToRemove = affectedRegs.map((r) => r.id);
+        const affectedKeys = Array.from(new Set(affectedRegs.map(getPersonKey)));
+        delActBtn.disabled = true;
         try {
+          await GoodDeedsFirebase.deleteActivityAndRegistrations(actId, regIdsToRemove);
           state.activities = state.activities.filter((a) => a.id !== actId);
           state.registrations = state.registrations.filter((r) => r.activityId !== actId);
-          syncProfilesAndSave();
+          await syncProfilesAndStatsToFirebase(affectedKeys);
           showToast('Đã xóa hoạt động và danh sách đăng ký liên quan.');
-          renderAll();
         } catch (err) {
           showToast(err && err.message ? err.message : 'Không thể xóa hoạt động.', 'error');
+        } finally {
+          delActBtn.disabled = false;
         }
       }
     });
 
     // Inline hours edit
-    document.addEventListener('change', (e) => {
+    document.addEventListener('change', async (e) => {
       if (e.target.matches('[data-hours-reg]')) {
         const regId = e.target.dataset.hoursReg;
         const reg = state.registrations.find((r) => r.id === regId);
         if (!reg) return;
+        const prevHours = Number(reg.hoursRecorded) || 0;
         const val = Math.max(0, Number(e.target.value) || 0);
         const nextStatus = val > 0 ? 'completed' : reg.status;
 
         try {
           reg.hoursRecorded = val;
           reg.status = nextStatus;
-          syncProfilesAndSave();
+          await GoodDeedsFirebase.updateRegistration(regId, {
+            hoursRecorded: val,
+            status: nextStatus
+          });
+          await syncProfilesAndStatsToFirebase([getPersonKey(reg)]);
           showToast(`Đã cập nhật ${formatHours(val)} giờ cho ${reg.fullName}.`);
-          renderAll();
         } catch (err) {
           showToast(err && err.message ? err.message : 'Không thể cập nhật số giờ.', 'error');
-          e.target.value = String(Number(reg.hoursRecorded) || 0);
+          e.target.value = String(prevHours);
         }
       }
     });
