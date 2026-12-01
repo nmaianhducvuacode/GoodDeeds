@@ -40,9 +40,17 @@
         <button class="nav-link" data-nav="activities">Hoạt động</button>
         <button class="nav-link" data-nav="register">Đăng ký</button>
         <button class="nav-link" data-nav="manage">Quản lý &amp; Thống kê</button>
+        <button class="nav-link" data-nav="admin" id="nav-admin-btn">
+          <span>Quản trị</span>
+          <span class="nav-pending-badge hidden" id="nav-pending-count">0</span>
+        </button>
       </nav>
 
       <div class="header-actions">
+        <button class="btn btn-outline btn-sm hidden" id="btn-header-admin-logout" title="Đăng xuất tài khoản quản trị">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          <span>Đăng xuất</span>
+        </button>
         <button class="btn btn-primary btn-sm" id="btn-open-create-activity">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
           <span>Đăng hoạt động</span>
@@ -234,7 +242,7 @@
               <select id="reg-activity" name="activityId" class="form-select" required>
                 <option value="">-- Chọn hoạt động tình nguyện --</option>
               </select>
-              <small class="form-hint">Chỉ hiển thị các hoạt động đang mở và còn chỗ trống.</small>
+              <small class="form-hint">Chỉ hiển thị các hoạt động đã duyệt, đang mở và còn chỗ trống.</small>
             </div>
 
             <div class="form-row-2">
@@ -324,14 +332,14 @@
           <div>
             <span class="eyebrow">Tổng hợp &amp; Điều hành</span>
             <h1 id="manage-title">Quản lý &amp; Thống kê</h1>
-            <p>Theo dõi số liệu tổng hợp, quản lý danh sách người tham gia, điểm danh xác nhận giờ tình nguyện và điều chỉnh hoạt động.</p>
+            <p>Theo dõi số liệu tổng hợp, bảng xếp hạng hiệu suất cá nhân, quản lý danh sách người tham gia, điểm danh xác nhận giờ tình nguyện và điều chỉnh hoạt động.</p>
           </div>
           <div class="banner-actions">
             <button class="btn btn-outline btn-sm" id="btn-export-csv">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               <span>Xuất CSV</span>
             </button>
-            <button class="btn btn-ghost btn-sm" id="btn-refresh-data" title="Tải lại dữ liệu từ API">
+            <button class="btn btn-ghost btn-sm" id="btn-refresh-data" title="Tải lại dữ liệu">
               <span>Làm mới dữ liệu</span>
             </button>
           </div>
@@ -366,6 +374,34 @@
             <div id="chart-by-category" class="category-stats-container">
               <!-- Rendered by JS -->
             </div>
+          </div>
+        </div>
+
+        <!-- Bảng xếp hạng người tham gia -->
+        <div class="card leaderboard-card" id="manage-leaderboard-card">
+          <div class="table-toolbar">
+            <div>
+              <h3 style="margin-bottom:2px;">Bảng xếp hạng người tham gia</h3>
+              <p class="muted-text" style="margin:0;">Tự động cập nhật khi người tham gia hoàn thành hoạt động. Nhấn vào từng người để xem hồ sơ cá nhân &amp; điều chỉnh chỉ tiêu.</p>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-goto-hours-tab">Tìm kiếm hồ sơ</button>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Hạng</th>
+                  <th>Tên người dùng</th>
+                  <th>Số hoạt động tham gia</th>
+                  <th>Tổng số giờ tình nguyện</th>
+                  <th>Phần trăm hoàn thành</th>
+                  <th>Danh hiệu</th>
+                </tr>
+              </thead>
+              <tbody id="leaderboard-table-body">
+                <!-- Rendered by JS -->
+              </tbody>
+            </table>
           </div>
         </div>
 
@@ -432,7 +468,7 @@
                 <input type="search" id="hours-search" placeholder="Tìm theo tên, MSSV hoặc lớp..." />
               </div>
               <div class="toolbar-note">
-                Nhấn vào từng cá nhân để xem chi tiết các hoạt động đã tham gia.
+                Nhấn vào từng cá nhân để xem hồ sơ chi tiết và điều chỉnh chỉ tiêu giờ tình nguyện.
               </div>
             </div>
 
@@ -445,6 +481,7 @@
                     <th>Lớp / Khoa</th>
                     <th>Số hoạt động</th>
                     <th>Giờ hoàn thành</th>
+                    <th>Phần trăm hoàn thành</th>
                     <th>Giờ dự kiến</th>
                     <th>Danh hiệu</th>
                   </tr>
@@ -461,7 +498,7 @@
         <div id="tab-activities" class="manage-tab-panel">
           <div class="card">
             <div class="table-toolbar">
-              <h3>Danh sách hoạt động đã đăng</h3>
+              <h3>Danh sách hoạt động đã duyệt</h3>
               <button class="btn btn-primary btn-sm" id="btn-manage-create-activity">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
                 <span>Thêm hoạt động</span>
@@ -480,6 +517,106 @@
                   </tr>
                 </thead>
                 <tbody id="manage-activities-table-body">
+                  <!-- Rendered by JS -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TRANG QUẢN TRỊ ADMIN ==================== -->
+    <section id="page-admin" class="page" aria-labelledby="admin-title">
+      <div class="container page-container">
+        <!-- Admin Login View -->
+        <div id="admin-login-view" class="admin-login-wrap">
+          <div class="card admin-login-card">
+            <div class="admin-login-icon bg-mint" aria-hidden="true">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            </div>
+            <span class="eyebrow">Khu vực quản trị viên</span>
+            <h1 id="admin-title" style="font-size:1.55rem; margin-bottom:6px;">Đăng nhập Quản trị</h1>
+            <p class="muted-text" style="margin-bottom:20px;">Đăng nhập tài khoản quản trị để kiểm duyệt các hoạt động tình nguyện mới đăng trước khi hiển thị công khai.</p>
+
+            <div class="admin-login-error hidden" id="admin-login-error" role="alert"></div>
+
+            <form id="admin-login-form" novalidate>
+              <div class="form-group">
+                <label for="admin-username">Tên đăng nhập <span class="req">*</span></label>
+                <input type="text" id="admin-username" class="form-input" placeholder="Nhập tên đăng nhập quản trị" autocomplete="username" required />
+              </div>
+              <div class="form-group">
+                <label for="admin-password">Mật khẩu <span class="req">*</span></label>
+                <input type="password" id="admin-password" class="form-input" placeholder="Nhập mật khẩu" autocomplete="current-password" required />
+              </div>
+              <button type="submit" class="btn btn-primary btn-lg btn-block">Đăng nhập quản trị</button>
+            </form>
+          </div>
+        </div>
+
+        <!-- Admin Dashboard View -->
+        <div id="admin-dashboard-view" class="hidden">
+          <div class="page-banner">
+            <div>
+              <span class="eyebrow">Hệ thống kiểm duyệt bài đăng</span>
+              <h1>Trang quản trị GoodDeeds</h1>
+              <p>Quản trị viên <strong id="admin-display-name">Thầy King Dương Vương</strong> — Xem xét, duyệt hoặc từ chối các hoạt động tình nguyện đang chờ kiểm duyệt.</p>
+            </div>
+            <div class="banner-actions">
+              <span class="badge badge-green">Đang đăng nhập: Admin</span>
+              <button type="button" class="btn btn-danger-outline btn-sm" id="btn-admin-logout">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                <span>Đăng xuất</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="kpi-grid admin-kpi-grid" id="admin-kpi-grid">
+            <!-- Rendered by JS -->
+          </div>
+
+          <!-- Pending Approval List -->
+          <div class="card admin-section-card">
+            <div class="table-toolbar">
+              <div>
+                <h2 style="font-size:1.18rem; margin-bottom:2px;">Danh sách hoạt động đang chờ duyệt</h2>
+                <p class="muted-text" style="margin:0;">Các hoạt động này chưa hiển thị công khai trên trang chủ cho đến khi được duyệt.</p>
+              </div>
+              <span class="badge badge-amber" id="admin-pending-badge">0 chờ duyệt</span>
+            </div>
+            <div id="admin-pending-list" class="admin-pending-list">
+              <!-- Rendered by JS -->
+            </div>
+          </div>
+
+          <!-- Reviewed History -->
+          <div class="card admin-section-card">
+            <div class="table-toolbar">
+              <div>
+                <h2 style="font-size:1.18rem; margin-bottom:2px;">Hoạt động đã kiểm duyệt</h2>
+                <p class="muted-text" style="margin:0;">Theo dõi danh sách các hoạt động đã duyệt hoặc đã từ chối.</p>
+              </div>
+              <div class="toolbar-filters">
+                <select id="admin-reviewed-filter" class="form-select" aria-label="Lọc trạng thái kiểm duyệt">
+                  <option value="all">Tất cả đã xử lý</option>
+                  <option value="approved">Đã duyệt</option>
+                  <option value="rejected">Đã từ chối</option>
+                </select>
+              </div>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Hoạt động</th>
+                    <th>Thời gian &amp; Địa điểm</th>
+                    <th>Chỉ tiêu &amp; Giờ</th>
+                    <th>Trạng thái duyệt</th>
+                    <th class="text-right">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-reviewed-table-body">
                   <!-- Rendered by JS -->
                 </tbody>
               </table>
@@ -507,6 +644,10 @@
     <button class="mobile-nav-item" data-nav="manage">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>
       <span>Thống kê</span>
+    </button>
+    <button class="mobile-nav-item" data-nav="admin">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      <span>Quản trị</span>
     </button>
   </nav>
 
@@ -589,6 +730,10 @@
         <div class="form-group">
           <label for="act-description">Nội dung &amp; Công việc cụ thể <span class="req">*</span></label>
           <textarea id="act-description" class="form-textarea" rows="4" placeholder="Mô tả mục tiêu, công việc của tình nguyện viên, quyền lợi và lưu ý..." required></textarea>
+        </div>
+
+        <div class="pending-notice" id="act-pending-notice">
+          Hoạt động mới đăng sẽ ở trạng thái <strong>Chờ duyệt</strong> và hiển thị công khai sau khi quản trị viên xác nhận.
         </div>
 
         <div class="modal-footer">

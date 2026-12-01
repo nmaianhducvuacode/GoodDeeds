@@ -41,6 +41,7 @@
       volunteerHours: Number.isFinite(volunteerHours) ? volunteerHours : 0,
       description: String(raw.description ?? ''),
       isClosed: Boolean(raw.isClosed ?? raw.is_closed ?? (raw.status === 'closed')),
+      approvalStatus: String(raw.approvalStatus ?? raw.approval_status ?? 'approved'),
       createdAt: String(raw.createdAt ?? raw.created_at ?? '')
     };
   }

@@ -159,6 +159,9 @@ h1, h2, h3, h4, p {
   white-space: nowrap;
   cursor: pointer;
   transition: all 0.18s ease;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .nav-link:hover {
@@ -169,6 +172,21 @@ h1, h2, h3, h4, p {
   background: var(--surface);
   color: var(--primary-dark);
   box-shadow: var(--shadow-sm);
+}
+
+.nav-pending-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1;
 }
 
 .header-actions {
@@ -191,7 +209,7 @@ h1, h2, h3, h4, p {
   bottom: 0;
   z-index: 45;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   background: rgba(255, 255, 255, 0.96);
   backdrop-filter: blur(12px);
   border-top: 1px solid var(--border);
@@ -314,6 +332,17 @@ h1, h2, h3, h4, p {
   background: var(--rose-soft);
 }
 
+.btn-danger-outline {
+  background: var(--surface);
+  color: var(--rose);
+  border-color: #fecdd3;
+}
+
+.btn-danger-outline:hover {
+  background: var(--rose-soft);
+  border-color: var(--rose);
+}
+
 .icon-btn {
   width: 36px;
   height: 36px;
@@ -408,6 +437,7 @@ h1, h2, h3, h4, p {
 .banner-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 
@@ -1031,6 +1061,16 @@ h1, h2, h3, h4, p {
   border-color: #6ee7b7;
 }
 
+.pending-notice {
+  background: var(--accent-soft);
+  border: 1px solid #fde68a;
+  color: #92400e;
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  font-size: 0.84rem;
+  margin-bottom: 8px;
+}
+
 /* ==================== Management & Analytics ==================== */
 .kpi-grid {
   display: grid;
@@ -1168,6 +1208,59 @@ h1, h2, h3, h4, p {
   font-weight: 600;
 }
 
+/* Leaderboard & Performance Progress */
+.leaderboard-card {
+  margin-bottom: 22px;
+}
+
+.pct-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 135px;
+}
+
+.pct-track {
+  flex: 1;
+  height: 8px;
+  border-radius: 999px;
+  background: #eaf1ed;
+  overflow: hidden;
+}
+
+.pct-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--primary), #0d9488);
+  transition: width 0.3s ease;
+}
+
+.pct-text {
+  font-weight: 700;
+  font-size: 0.85rem;
+  color: var(--primary-dark);
+  min-width: 38px;
+}
+
+.target-editor-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  margin-bottom: 16px;
+}
+
+.target-editor-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* Subtabs */
 .subtabs-bar {
   display: flex;
@@ -1301,6 +1394,90 @@ h1, h2, h3, h4, p {
   padding: 6px 10px;
 }
 
+/* ==================== Admin Page ==================== */
+.admin-login-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 20px 0 36px;
+}
+
+.admin-login-card {
+  width: 100%;
+  max-width: 460px;
+  padding: 28px;
+  box-shadow: var(--shadow-md);
+}
+
+.admin-login-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 14px;
+}
+
+.admin-login-error {
+  background: var(--rose-soft);
+  color: #9f1239;
+  border: 1px solid #fecdd3;
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  margin-bottom: 14px;
+}
+
+.admin-section-card {
+  margin-bottom: 20px;
+}
+
+.admin-pending-list {
+  display: grid;
+  gap: 14px;
+}
+
+.admin-pending-item {
+  border: 1px solid var(--border);
+  background: #fcfefd;
+  border-radius: var(--radius-md);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.admin-pending-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.admin-pending-title {
+  margin: 6px 0 4px;
+  font-size: 1.08rem;
+}
+
+.admin-pending-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 0.86rem;
+  color: var(--text-muted);
+}
+
+.admin-pending-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #eef3ef;
+}
+
 /* ==================== Modals & Toasts ==================== */
 .modal-backdrop {
   position: fixed;
@@ -1361,7 +1538,7 @@ h1, h2, h3, h4, p {
 
 .detail-info-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   gap: 10px;
   margin: 14px 0 18px;
 }
